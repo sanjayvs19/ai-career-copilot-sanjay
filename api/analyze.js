@@ -59,43 +59,69 @@ export default async function handler(req, res) {
 
   const userPrompt = `Resume:\n${resume}\n\nJob Description:\n${jobDesc}\n\nProvide your analysis as a JSON object with the exact fields specified.`;
 
-  try {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: SYSTEM_PROMPT + "\n\n" + userPrompt }] }],
-          generationConfig: { temperature: 0.3, maxOutputTokens: 2048 },
-        }),
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // Transient failures (model overloaded, rate limited, or an occasional
+  // malformed response) are retried automatically instead of surfacing
+  // an error straight to the user.
+  const MAX_ATTEMPTS = 3;
+  let lastErrorPayload = { status: 500, error: "Unknown error" };
+
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    try {
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${apiKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: SYSTEM_PROMPT + "\n\n" + userPrompt }] }],
+            generationConfig: { temperature: 0.3, maxOutputTokens: 2048 },
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        lastErrorPayload = { status: response.status, error: data.error?.message || `API error: ${response.status}` };
+        const retryable = response.status === 429 || response.status === 503;
+        if (retryable && attempt < MAX_ATTEMPTS) {
+          await sleep(1000 * attempt);
+          continue;
+        }
+        return res.status(lastErrorPayload.status).json({ error: lastErrorPayload.error });
       }
-    );
 
-    const data = await response.json();
+      const aiResponse = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!aiResponse) {
+        lastErrorPayload = { status: 502, error: "Empty response from AI" };
+        if (attempt < MAX_ATTEMPTS) { await sleep(1000 * attempt); continue; }
+        return res.status(502).json({ error: lastErrorPayload.error });
+      }
 
-    if (!response.ok) {
-      return res.status(response.status).json({ error: data.error?.message || `API error: ${response.status}` });
+      const jsonMatch = aiResponse.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) {
+        lastErrorPayload = { status: 502, error: "AI did not return valid JSON" };
+        if (attempt < MAX_ATTEMPTS) { await sleep(1000 * attempt); continue; }
+        return res.status(502).json({ error: lastErrorPayload.error });
+      }
+
+      const analysis = JSON.parse(jsonMatch[0]);
+
+      if (typeof analysis.ats_score !== "number" || !analysis.strengths || !analysis.improvements) {
+        lastErrorPayload = { status: 502, error: "AI response missing required fields" };
+        if (attempt < MAX_ATTEMPTS) { await sleep(1000 * attempt); continue; }
+        return res.status(502).json({ error: lastErrorPayload.error });
+      }
+
+      return res.status(200).json(analysis);
+    } catch (error) {
+      lastErrorPayload = { status: 500, error: error.message };
+      if (attempt < MAX_ATTEMPTS) { await sleep(1000 * attempt); continue; }
+      return res.status(500).json({ error: lastErrorPayload.error });
     }
-
-    const aiResponse = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!aiResponse) {
-      return res.status(502).json({ error: "Empty response from AI" });
-    }
-
-    const jsonMatch = aiResponse.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      return res.status(502).json({ error: "AI did not return valid JSON" });
-    }
-
-    const analysis = JSON.parse(jsonMatch[0]);
-
-    if (typeof analysis.ats_score !== "number" || !analysis.strengths || !analysis.improvements) {
-      return res.status(502).json({ error: "AI response missing required fields" });
-    }
-
-    return res.status(200).json(analysis);
-  } catch (error) {
-    return res.status(500).json({ error: error.message });
   }
+
+  return res.status(lastErrorPayload.status).json({ error: lastErrorPayload.error });
 }

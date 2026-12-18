@@ -127,6 +127,28 @@ header .badge {
 .input-card:nth-child(1) h3 .icon { background: #fef3c7; }
 .input-card:nth-child(2) h3 .icon { background: #dbeafe; }
 
+.pdf-upload-btn {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+.pdf-upload-btn:hover { background: #ffedd5; }
+.pdf-upload-btn.loading { opacity: 0.6; cursor: wait; pointer-events: none; }
+.pdf-status {
+  font-size: 12px;
+  margin-top: 8px;
+  min-height: 16px;
+}
+.pdf-status.success { color: var(--success); }
+.pdf-status.error { color: var(--danger); }
+
 textarea {
   width: 100%;
   min-height: 180px;
@@ -369,8 +391,13 @@ footer a:hover { text-decoration: underline; }
   <!-- Input Section -->
   <div class="input-grid">
     <div class="input-card">
-      <h3><span class="icon">📄</span> Your Resume</h3>
-      <textarea id="resume" placeholder="Paste your full resume text here...&#10;&#10;Include:&#10;- Your name and contact&#10;- Work experience&#10;- Skills&#10;- Education&#10;- Projects"></textarea>
+      <h3>
+        <span class="icon">📄</span> Your Resume
+        <label for="resumePdfInput" class="pdf-upload-btn" id="pdfUploadLabel">📎 Upload PDF</label>
+        <input type="file" id="resumePdfInput" accept="application/pdf" style="display:none;">
+      </h3>
+      <textarea id="resume" placeholder="Paste your full resume text here, or upload a PDF above...&#10;&#10;Include:&#10;- Your name and contact&#10;- Work experience&#10;- Skills&#10;- Education&#10;- Projects"></textarea>
+      <p id="pdfStatus" class="pdf-status"></p>
     </div>
     <div class="input-card">
       <h3><span class="icon"></span> Job Description</h3>
@@ -397,6 +424,9 @@ footer a:hover { text-decoration: underline; }
   <p style="margin-top: 6px;">Powered by Google Gemini API · <a href="https://apnoai.com">apnoai.com</a></p>
 </footer>
 
+<!-- pdf.js: extracts text from an uploaded PDF resume, entirely in the browser -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
 <script>
 /* ═══════════════════════════════════════════════════
    The Gemini API key and SYSTEM_PROMPT now live in
@@ -404,6 +434,61 @@ footer a:hover { text-decoration: underline; }
    here. This file only talks to our own /api/analyze
    endpoint — the key never reaches the browser.
    ═══════════════════════════════════════════════════ */
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+/* ═══════════════════════════════════════════════════
+   📎 PDF UPLOAD — extracts resume text from a PDF
+   client-side using pdf.js, then fills the textarea.
+   ═══════════════════════════════════════════════════ */
+document.getElementById('resumePdfInput').addEventListener('change', async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+
+  const label = document.getElementById('pdfUploadLabel');
+  const status = document.getElementById('pdfStatus');
+  const resumeTextarea = document.getElementById('resume');
+
+  if (file.type !== 'application/pdf') {
+    status.textContent = '⚠️ Please upload a PDF file.';
+    status.className = 'pdf-status error';
+    return;
+  }
+
+  label.classList.add('loading');
+  label.textContent = '⏳ Reading PDF...';
+  status.textContent = '';
+  status.className = 'pdf-status';
+
+  try {
+    const arrayBuffer = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+
+    let fullText = '';
+    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+      const page = await pdf.getPage(pageNum);
+      const content = await page.getTextContent();
+      const pageText = content.items.map(item => item.str).join(' ');
+      fullText += pageText + '\n';
+    }
+
+    fullText = fullText.trim();
+    if (!fullText) {
+      throw new Error('No extractable text found (the PDF may be a scanned image).');
+    }
+
+    resumeTextarea.value = fullText;
+    status.textContent = `✅ Extracted text from ${pdf.numPages} page${pdf.numPages > 1 ? 's' : ''} of "${file.name}".`;
+    status.className = 'pdf-status success';
+  } catch (error) {
+    status.textContent = `❌ Could not read PDF: ${error.message}`;
+    status.className = 'pdf-status error';
+  } finally {
+    label.classList.remove('loading');
+    label.textContent = '📎 Upload PDF';
+    event.target.value = '';
+  }
+});
 
 /* ═══════════════════════════════════════════════════
    ⚙️ CORE LOGIC — Do not edit unless you know JS
