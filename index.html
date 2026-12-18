@@ -545,24 +545,38 @@ async function analyzeResume() {
     const analysis = await response.json();
 
     if (!response.ok) {
-      throw new Error(analysis.error || `API error: ${response.status}`);
+      const err = new Error(analysis.error || `API error: ${response.status}`);
+      err.status = response.status;
+      throw err;
     }
 
     displayResults(analysis);
 
   } catch (error) {
-    resultsDiv.innerHTML = `
-      <div class="error-box">
-        <span style="font-size: 20px;">❌</span>
-        <div>
-          <strong>Analysis Failed</strong><br>
-          <span style="font-size: 13px;">${error.message}<br><br>
-          Common fixes:<br>
-          • Wait 1 minute and try again (rate limit)<br>
-          • Check the server's GEMINI_API_KEY is set correctly<br>
-          • Make sure resume + job description are detailed</span>
-        </div>
-      </div>`;
+    if (error.status === 429) {
+      resultsDiv.innerHTML = `
+        <div class="error-box">
+          <span style="font-size: 20px;">⏱️</span>
+          <div>
+            <strong>Too Many Requests</strong><br>
+            <span style="font-size: 13px;">You're testing a bit fast! Gemini's free tier limits how many requests per minute.<br><br>
+            This isn't a bug — just wait about 30-60 seconds and try again.</span>
+          </div>
+        </div>`;
+    } else {
+      resultsDiv.innerHTML = `
+        <div class="error-box">
+          <span style="font-size: 20px;">❌</span>
+          <div>
+            <strong>Analysis Failed</strong><br>
+            <span style="font-size: 13px;">${error.message}<br><br>
+            Common fixes:<br>
+            • Wait 1 minute and try again (rate limit)<br>
+            • Check the server's GEMINI_API_KEY is set correctly<br>
+            • Make sure resume + job description are detailed</span>
+          </div>
+        </div>`;
+    }
   } finally {
     analyzeBtn.disabled = false;
     analyzeBtn.innerHTML = '<span>🚀</span> Analyze Resume';
