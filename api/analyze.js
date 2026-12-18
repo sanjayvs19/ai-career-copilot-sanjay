@@ -90,7 +90,7 @@ export default async function handler(req, res) {
 
     const analysis = JSON.parse(jsonMatch[0]);
 
-    if (!analysis.ats_score || !analysis.strengths || !analysis.improvements) {
+    if (typeof analysis.ats_score !== "number" || !analysis.strengths || !analysis.improvements) {
       return res.status(502).json({ error: "AI response missing required fields" });
     }
 
